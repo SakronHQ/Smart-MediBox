@@ -28,37 +28,35 @@ An IoT medicine reminder system combining an **ESP32-S3** hardware unit (OLED di
 
 ## Hardware Connection Diagram
 
-> Disconnect USB power before wiring. Keep the **TAKEN** button (`GPIO3`) released during power-on/reset because `GPIO3` is an ESP32-S3 boot strapping pin.
+> Disconnect USB power before wiring.
 
 ```text
 ESP32-S3 USB       <--- 5V USB Power / Serial
 ESP32-S3 3V3       ---> OLED VCC  &  Buzzer Module VCC
-ESP32-S3 GND       ---> Common GND (OLED, Buzzer, LEDs, Buttons)
+ESP32-S3 GND       ---> Common GND (OLED, Buzzer, LEDs, Button)
 
 OLED Display (SH1106 / SSD1306 I2C, 0x3C or 0x3D)
 ESP32-S3 GPIO8     ---> OLED SDA
 ESP32-S3 GPIO9     ---> OLED SCL
 
 Status LEDs
-ESP32-S3 GPIO5     ---> 330 Ω resistor ---> Red LED anode (+)   ---> Cathode (-) to GND
+ESP32-S3 GPIO6     ---> 330 Ω resistor ---> Red LED anode (+)   ---> Cathode (-) to GND
 ESP32-S3 GPIO7     ---> 330 Ω resistor ---> Green LED anode (+) ---> Cathode (-) to GND
 
-Buttons (Normally Open, internal pull-up enabled)
-ESP32-S3 GPIO4     ---> SILENCE button ---> Common GND
-ESP32-S3 GPIO3     ---> TAKEN button   ---> Common GND
+Button (Normally Open, internal pull-up enabled)
+ESP32-S3 GPIO13    ---> Push button ---> Common GND
 
 Active Buzzer (3.3 V GPIO-safe module)
-ESP32-S3 GPIO6     ---> Buzzer IN / SIG (do not wire a 5 V or bare coil directly)
+ESP32-S3 GPIO5     ---> Buzzer IN / SIG (do not wire a 5 V or bare coil directly)
 ```
 
 | Component | Pin | Behavior |
 | --- | --- | --- |
-| OLED (SH1106) | `GPIO8` (SDA), `GPIO9` (SCL) | Displays clock, Wi-Fi status, next dose, and active alarm |
-| Red LED | `GPIO5` (+ 330 Ω) | On during active/silenced alarm; blinks when storage full/error |
+| OLED (SH1106) | `GPIO8` (SDA), `GPIO9` (SCL) | Displays clock, Wi-Fi status, next dose, schedules, history, and active alarm |
+| Active Buzzer | `GPIO5` | Pulses during `Ringing` state (up to 60s) + short chirp on boot |
+| Red LED | `GPIO6` (+ 330 Ω) | On during active/silenced alarm; blinks when storage full/error |
 | Green LED | `GPIO7` (+ 330 Ω) | Lights for 2 seconds when a dose is confirmed `Taken` |
-| Active Buzzer | `GPIO6` | Pulses during `Ringing` state (up to 60s) |
-| Silence Button | `GPIO4` → GND | Mutes the active alarm without marking `Taken` |
-| Taken Button | `GPIO3` → GND | Marks the displayed reminder `Taken` and logs timestamp |
+| Control Button | `GPIO13` → GND | **During alarm:** 1st press = Silence, 2nd press = Mark `Taken`. **When idle:** cycles Home → Big Clock → Schedules → History |
 
 ---
 

@@ -12,12 +12,14 @@ constexpr char MEDIBOX_WIFI_SSID[] = "";
 constexpr char MEDIBOX_WIFI_PASSWORD[] = "";
 #endif
 
-constexpr int kBuzzer = 6, kRed = 5, kGreen = 7;
+constexpr int kBuzzer = 5, kRed = 6, kGreen = 7;
 constexpr char kTimezone[] = "BDT-6";  // UTC+06:00, Asia/Dhaka.
 Adafruit_SH1106G display(128, 64, &Wire, -1, 100000, 100000);
 bool oledReady;
 bool greenFeedback;
 uint32_t takenMs;
+uint8_t viewPage = 0;
+uint32_t pageMs = 0;
 
 struct Button {
   uint8_t pin;
@@ -35,7 +37,7 @@ struct Button {
     return stable;
   }
 };
-Button silence{4}, taken{3};
+Button btn{13};
 
 void setup() {
   Serial.begin(115200);
@@ -43,8 +45,13 @@ void setup() {
     digitalWrite(pin, LOW);
     pinMode(pin, OUTPUT);
   }
-  silence.begin();
-  taken.begin();
+  btn.begin();
+  // Quick hardware self-check at boot so wiring/polarity issues show immediately.
+  digitalWrite(kRed, HIGH); digitalWrite(kGreen, HIGH); digitalWrite(kBuzzer, HIGH);
+  delay(80);
+  digitalWrite(kBuzzer, LOW);
+  delay(170);
+  digitalWrite(kRed, LOW); digitalWrite(kGreen, LOW);
   if (Wire.begin(8, 9, 100000)) {
     for (uint8_t addr : {0x3C, 0x3D}) {
       Wire.beginTransmission(addr);
@@ -93,7 +100,43 @@ void render(const tm& local, bool validClock, int active, uint32_t ms) {
     drawLine(24, r.dose, ms / 600);
     snprintf(line, sizeof(line), "%02u:%02u  %s", r.minute / 60, r.minute % 60, r.meal);
     drawLine(36, line, ms / 600);
-    drawLine(53, "Press TAKEN to log");
+    drawLine(53, e.status == Status::ringing ? "Press: Silence" : "Press: Mark TAKEN");
+  } else if (viewPage == 1) {
+    drawLine(0, "LOCAL TIME (BDT)");
+    display.setTextSize(2);
+    strftime(line, sizeof(line), "%H:%M:%S", &local);
+    display.setCursor(16, 18);
+    display.print(line);
+    display.setTextSize(1);
+    strftime(line, sizeof(line), "%a %d %b %Y", &local);
+    drawLine(42, line);
+    drawLine(54, "Press: Schedules");
+  } else if (viewPage == 2) {
+    drawLine(0, "SCHEDULES");
+    uint8_t y = 12, shown = 0;
+    for (unsigned i = 0; i < kSlots && shown < 3; ++i) {
+      if (!book.slots[i].name[0]) continue;
+      snprintf(line, sizeof(line), "%02u:%02u %s", book.slots[i].minute / 60, book.slots[i].minute % 60, book.slots[i].name);
+      drawLine(y, line);
+      y += 13;
+      shown++;
+    }
+    if (!shown) drawLine(26, "No schedules");
+    drawLine(54, "Press: History");
+  } else if (viewPage == 3) {
+    snprintf(line, sizeof(line), "HISTORY (%u/%u)", book.count, kEvents);
+    drawLine(0, line);
+    uint8_t y = 12, shown = 0;
+    for (int i = int(book.count) - 1; i >= 0 && shown < 3; --i) {
+      const Event& e = book.events[i];
+      time_t due = e.due; tm dtm{}; localtime_r(&due, &dtm);
+      snprintf(line, sizeof(line), "%02d:%02d %c %s", dtm.tm_hour, dtm.tm_min, statusName(e.status)[0], book.slots[e.slot].name);
+      drawLine(y, line);
+      y += 13;
+      shown++;
+    }
+    if (!shown) drawLine(26, "No history yet");
+    drawLine(54, "Press: Home");
   } else {
     strftime(line, sizeof(line), "MEDIBOX   %H:%M:%S", &local);
     drawLine(0, line);
@@ -143,16 +186,24 @@ void loop() {
     updateReminders(now, local);
   }
   int active = validClock && storageOK ? selectedEvent() : -1;
-  const bool confirm = taken.pressed(ms);
-  const bool quiet = silence.pressed(ms);
+  const bool clicked = btn.pressed(ms);
   static int displayedEvent = -1;
   static uint32_t displayedDue;
   static uint8_t displayedSlot;
-  if (active >= 0 && active == displayedEvent && book.events[active].due == displayedDue &&
-      book.events[active].slot == displayedSlot) {
-    if (confirm && respond(active, now, Status::taken)) { greenFeedback = true; takenMs = ms; }
-    else if (quiet) respond(active, now, Status::silenced);
+  if (clicked) {
+    if (active >= 0 && active == displayedEvent && book.events[active].due == displayedDue &&
+        book.events[active].slot == displayedSlot) {
+      if (book.events[active].status == Status::ringing) {
+        respond(active, now, Status::silenced);
+      } else if (respond(active, now, Status::taken)) {
+        greenFeedback = true; takenMs = ms; viewPage = 0;
+      }
+    } else if (active < 0 && validClock && storageOK) {
+      viewPage = (viewPage + 1) % 4;
+      pageMs = ms;
+    }
   }
+  if (viewPage && ms - pageMs >= 15000) viewPage = 0;
   active = validClock && storageOK ? selectedEvent() : -1;
   bool ringing = active >= 0 && book.events[active].status == Status::ringing;
   if (greenFeedback && ms - takenMs >= 2000) greenFeedback = false;
@@ -160,7 +211,7 @@ void loop() {
   digitalWrite(kRed, active >= 0 || ((!storageOK || book.count == kEvents) && ms % 1000 < 500));
   digitalWrite(kBuzzer, ringing && ms % 1000 < 350);
   static uint32_t lastDraw;
-  if (active != displayedEvent || ms - lastDraw >= 250) {
+  if (clicked || active != displayedEvent || ms - lastDraw >= 250) {
     lastDraw = ms;
     if (active >= 0) {
       displayedDue = book.events[active].due;
