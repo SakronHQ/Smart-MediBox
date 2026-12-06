@@ -1,0 +1,12 @@
+import { Medicine, Dose, Session, Meal, sessions, meals, validate } from "../planner";
+export class Failure extends Error {constructor(public code:number,message:string){super(message);}}
+export function check(value:unknown,message="Invalid request",code=400):asserts value {if(!value)throw new Failure(code,message);}
+export function object(v:unknown):Record<string,unknown>{check(v && typeof v==="object"&&!Array.isArray(v));return v as Record<string,unknown>;}
+export function str(v:unknown,max:number,empty=false){check(typeof v==="string"&&v.length<=max&&(empty||v.trim().length>0));return v;}
+export function id(v:unknown){const s=str(v,80);check(/^[a-zA-Z0-9_-]+$/.test(s));return s;}
+function date(v:unknown){const s=str(v,10);check(/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s);return s;}
+export function instant(v:unknown){const s=str(v,40);check(/(?:Z|[+-]\d\d:\d\d)$/.test(s)&&Number.isFinite(Date.parse(s)));return new Date(s).toISOString();}
+function labels(x:Record<string,unknown>){check(meals.includes(x.meal as Meal));return {name:str(x.name,100),dosage:str(x.dosage,80),meal:x.meal as Meal};}
+export function slot(v:unknown){const x=object(v);check(sessions.includes(x.session as Session)&&Array.isArray(x.days)&&x.days.length>0&&x.days.length<=7&&x.days.every(d=>Number.isInteger(d)&&d>=0&&d<7)&&new Set(x.days).size===x.days.length);return {id:id(x.id),session:x.session as Session,time:str(x.time,5),days:x.days as number[]};}
+export function medicine(v:unknown):Medicine{const x=object(v);check(typeof x.enabled==="boolean"&&Array.isArray(x.slots)&&x.slots.length<=64);const m={...labels(x),id:id(x.id),enabled:x.enabled,notes:str(x.notes,500,true),start:date(x.start),end:x.end===""?"":date(x.end),updated:instant(x.updated),slots:x.slots.map(slot)};check(new Set(m.slots.map(s=>s.id)).size===m.slots.length);try{validate(m);}catch(e){throw new Failure(400,(e as Error).message);}return m;}
+export function dose(v:unknown):Dose{const x=object(v);const at=instant(x.at),med=id(x.medicine);const parts=str(x.id,220).split("/");check(parts.length===3&&parts[0]===med&&id(parts[1])&&parts[2]===at);check(sessions.includes(x.session as Session)&&["Scheduled","Ringing","Silenced","Taken","Missed"].includes(String(x.status)));return {...labels(x),id:parts.join("/"),medicine:med,at,session:x.session as Session,status:x.status as Dose["status"],...(x.recorded?{recorded:instant(x.recorded)}:{})};}
